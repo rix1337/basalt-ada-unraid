@@ -1,0 +1,9 @@
+/Basalt-Ada/
+/unraid-bootstrap.private.sh
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+
+__pycache__/
+
+/switch-t3-to-basalt.py

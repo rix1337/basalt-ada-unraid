@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "alias": "qwen4-35b-a3b-abliterated",
+      "model": "/models/Qwen4-35B-A3B-abliterated-Mix-31G-vision.basalt",
+      "gpu": "0",
+      "max-context": 524288,
+      "max-running": 1,
+      "kv": "int8",
+      "vision": "dynamic"
+    }
+  ],
+  "server": {
+    "port": 8080
+  },
+  "engine": {
+    "ple-io": "ram"
+  }
+}

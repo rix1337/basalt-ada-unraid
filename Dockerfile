@@ -1,0 +1,27 @@
+ARG CUDA_TAG=13.0.2
+FROM nvidia/cuda:${CUDA_TAG}-runtime-ubuntu24.04
+
+ARG BASALT_VERSION=v0.7.2-ada.6
+ARG BASALT_SHA256=7558d62f887876c299bfff3ea98df0d847759f9c4cbbae38d272c9f3e5705980
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl python3.12 python3.12-venv libavcodec60 libavformat60 libavutil58 libswscale7 \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/basalt
+RUN set -eux; \
+    archive="basalt-${BASALT_VERSION}-linux-x64.tar.gz"; \
+    curl -fsSL "https://github.com/KurrynDev13/Basalt-Ada/releases/download/${BASALT_VERSION}/${archive}" -o "/tmp/${archive}"; \
+    echo "${BASALT_SHA256}  /tmp/${archive}" | sha256sum -c -; \
+    tar -xzf "/tmp/${archive}" --strip-components=1 -C /opt/basalt; \
+    curl -fsSL "https://codeload.github.com/KurrynDev13/Basalt-Ada/tar.gz/refs/tags/${BASALT_VERSION}" -o /tmp/source.tar.gz; \
+    tar -xzf /tmp/source.tar.gz --wildcards --strip-components=1 -C /opt/basalt '*/tools/*'; \
+    rm "/tmp/${archive}" /tmp/source.tar.gz; \
+    python3.12 -m venv /opt/basalt/.venv; \
+    /opt/basalt/.venv/bin/pip install --no-cache-dir -r /opt/basalt/requirements.txt; \
+    chmod +x /opt/basalt/bin/basalt
+
+ENV HOME=/data PYTHONUNBUFFERED=1 PATH=/opt/basalt/bin:$PATH
+EXPOSE 8080
+COPY container-start.py /opt/basalt/container-start.py
+ENTRYPOINT ["/opt/basalt/.venv/bin/python", "/opt/basalt/container-start.py"]

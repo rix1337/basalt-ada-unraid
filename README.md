@@ -1,0 +1,93 @@
+# Basalt-Ada on Unraid
+
+The Unraid template uses `ghcr.io/rix1337/basalt-ada-unraid:latest`. The image contains the verified Linux x64 release of [KurrynDev13/Basalt-Ada](https://github.com/KurrynDev13/Basalt-Ada) and updates after a successful smoke test.
+
+## Install on Unraid
+
+If the GGUF and projector are already in `/mnt/user/appdata/basalt/models`, install the new template. This block adds the config and API key only when they are missing. The default preset, `qwen4-abliterated`, uses the existing Mix-31G GGUF and BF16 projector. No `HF_TOKEN` is needed when both files are present.
+
+```sh
+appdata=/mnt/user/appdata/basalt
+repo=https://raw.githubusercontent.com/rix1337/basalt-ada-unraid/main
+templates=/boot/config/plugins/dockerMan/templates-user
+mkdir -p "$appdata/models" "$templates"
+if [ ! -e "$appdata/basalt_config.json" ]; then
+  curl -fsSL "$repo/basalt_config.json" -o "$appdata/basalt_config.json"
+fi
+if [ ! -e "$appdata/api-key" ]; then
+  (umask 077; set -C; openssl rand -hex 32 > "$appdata/api-key")
+fi
+curl -fsSL https://raw.githubusercontent.com/rix1337/docker-templates/refs/heads/main/rix1337/basalt-ada.xml -o "$templates/my-basalt-ada.xml"
+```
+
+The app icon comes from [Basalt-Ada](https://github.com/KurrynDev13/Basalt-Ada) and is licensed under [MIT](LICENSE.icon).
+
+Run `nvidia-smi -L` to check that Unraid detects your GPU. Select **Docker → Add Container → Template → basalt-ada**. For the files staged above, the API key, and the new template, set only the GPU UUID in `NVIDIA_VISIBLE_DEVICES`, then start the container. Standard users can change the mode. Defaults are 512K context, int8 KV, dynamic vision, and a Docker memory limit of 48 GiB with no swap. The web UI and API use the selected Unraid host port, defaulting to `8080`.
+
+## Choose a model in Unraid
+
+Select a value under **Basalt model preset**.
+
+| Preset | Behavior |
+| --- | --- |
+| `qwen4-abliterated` | Default. Uses the existing OrcaRouter Mix-31G GGUF and BF16 projector. On first start, the container converts them into a vision-enabled `.basalt` pack. |
+| `config` | Keeps the settings in `/mnt/user/appdata/basalt/basalt_config.json`. |
+| `qwen4-stock` | Downloads the [ready-made Qwen4 UD-Q4_K_XL Ada pack with vision](https://huggingface.co/looch/Qwen4-35B-A3B-UD-Q4_K_XL-Ada-v3). It is about 38 GB and needs no token. |
+
+With the Mix-31G GGUF and BF16 projector in `/mnt/user/appdata/basalt/models`, `qwen4-abliterated` needs no `HF_TOKEN`. To download a missing GGUF automatically, set `HF_TOKEN` to a Hugging Face read token with access to the model. Unraid masks the value, but Docker stores it in the container configuration. Remove it from the template after the download. A converted model loads directly on later starts. Downloaded source files remain in place.
+
+Presets use 512K context, one concurrent request, and dynamic vision. **Basalt max context** and **Basalt vision** are dropdowns. Other fields are in the advanced view. Set an override to `config` or leave it empty to keep the value from the JSON config or selected preset.
+
+| Variable | Setting |
+| --- | --- |
+| `BASALT_MAX_CONTEXT` | Context window in tokens, dropdown up to 1,048,576 |
+| `BASALT_VISION` | Image input, such as `dynamic` or `off` |
+| `BASALT_MAX_RUNNING` | Concurrent requests |
+| `BASALT_KV` | KV cache format |
+| `BASALT_KV_RESIDENT` | Number of KV cells resident in VRAM |
+| `BASALT_PLE_IO` | Read the N-gram table from `ram` or directly from SSD with `direct` |
+
+Overrides apply to every model entry. To use different values per model, select `config` and edit the JSON file. Basalt checks which values each model supports. Explicit CLI arguments take precedence.
+
+Interrupted downloads resume on the next start. On failure, startup stops with an error in `docker logs basalt-ada`. The template does not set a Docker restart policy.
+
+For automatic image updates, enable **Auto Update Applications** for `basalt-ada`. GitHub Actions checks hourly for a new Ada fork release. Reload the current template to see new Unraid fields.
+
+## Use prepared Basalt models
+
+Engine-compatible `.basalt` packs load without conversion. Place the pack in `/mnt/user/appdata/basalt/models`, then set `models[0].model` in `/mnt/user/appdata/basalt/basalt_config.json` to `/models/FILENAME.basalt`. Use the context limit, KV format, and vision setting documented for that model. Keep `api-key` in place and restart the container. Packs depend on the engine and format. See the [Basalt-Ada model overview and pack links](https://github.com/KurrynDev13/Basalt-Ada#models). Automatic conversion supports only the bundled Mix-31G GGUF with its specified projector.
+
+## Download model files manually
+
+The bundled [OrcaRouter GGUF](https://huggingface.co/orcarouter/Qwen4-35B-A3B-abliterated-GGUF) requires repository access and a [Hugging Face read token](https://huggingface.co/settings/tokens). Enter the token at the hidden prompt in the Unraid terminal. If a download is interrupted, run the block again.
+
+```bash
+(
+  set -euo pipefail
+  models=/mnt/user/appdata/basalt/models
+  mkdir -p "$models"
+  model="$models/Qwen4-35B-A3B-abliterated-Mix-31G.gguf"
+  projector="$models/mmproj-Qwen4-35B-A3B-BF16.gguf"
+
+  if [[ ! -f "$model" || "$(stat -c %s "$model")" != 30881001728 ]]; then
+    read -rsp 'Hugging Face read token: ' hf_token
+    printf '\n'
+    printf 'Authorization: Bearer %s\n' "$hf_token" |
+      curl -fL --retry 3 -C - -H @- -o "$model.part" \
+        'https://huggingface.co/orcarouter/Qwen4-35B-A3B-abliterated-GGUF/resolve/5096b5c5e4365edd6c1e93947c01273948280a37/Qwen4-35B-A3B-abliterated-Mix-31G.gguf'
+    unset hf_token
+    test "$(stat -c %s "$model.part")" = 30881001728
+    mv "$model.part" "$model"
+  fi
+
+  projector_sha=1beaf1fe78ba5a6adfbcf3dd58e40997562f015bb1c126253d55fd11f4d186ab
+  if ! printf '%s  %s\n' "$projector_sha" "$projector" | sha256sum --status -c -; then
+    curl -fL --retry 3 -C - -o "$projector.part" \
+      'https://huggingface.co/BoldingBuilds/Qwen4-35B-A3B-Abliterated-GGUF/resolve/b13be97ab5f75efe51876961f872145c1dedf19b/mmproj-Qwen4-35B-A3B-BF16.gguf'
+    printf '%s  %s\n' "$projector_sha" "$projector.part" | sha256sum -c -
+    mv "$projector.part" "$projector"
+  fi
+)
+```
+
+For manual conversion, run `bash convert-model.sh`. Allow about 64 GB on an SSD pool for the downloads and converted model.

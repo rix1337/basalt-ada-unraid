@@ -3,7 +3,7 @@ name: Publish Unraid image
 on:
   workflow_dispatch:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "17 */6 * * *"
   push:
     branches: [main]
     paths:

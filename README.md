@@ -20,6 +20,8 @@ fi
 curl -fsSL https://raw.githubusercontent.com/rix1337/docker-templates/refs/heads/main/rix1337/basalt-ada.xml -o "$templates/my-basalt-ada.xml"
 ```
 
+Browse the [Basalt-Ada Unraid template source](https://github.com/rix1337/docker-templates/blob/main/rix1337/basalt-ada.xml).
+
 The app icon comes from [Basalt-Ada](https://github.com/KurrynDev13/Basalt-Ada) and is licensed under [MIT](LICENSE.icon).
 
 Run `nvidia-smi -L` to check that Unraid detects your GPU. Select **Docker → Add Container → Template → basalt-ada**. For the files staged above, the API key, and the new template, set only the GPU UUID in `NVIDIA_VISIBLE_DEVICES`, then start the container. Standard users can change the mode. Defaults are 512K context, int8 KV, dynamic vision, and a Docker memory limit of 48 GiB with no swap. The web UI and API use the selected Unraid host port, defaulting to `8080`.
@@ -51,7 +53,7 @@ Overrides apply to every model entry. To use different values per model, select 
 
 Interrupted downloads resume on the next start. On failure, startup stops with an error in `docker logs basalt-ada`. The template does not set a Docker restart policy.
 
-For automatic image updates, enable **Auto Update Applications** for `basalt-ada`. GitHub Actions checks hourly for a new Ada fork release. Reload the current template to see new Unraid fields.
+For automatic image updates, enable **Auto Update Applications** for `basalt-ada`. GitHub Actions checks every six hours for a new Ada fork release. Reload the current template to see new Unraid fields.
 
 ## Use prepared Basalt models
 

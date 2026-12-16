@@ -1,4 +1,10 @@
 ARG CUDA_TAG=13.0.2
+ARG BILI_VERSION=0.1.219
+
+FROM node:24-slim AS bili
+ARG BILI_VERSION
+RUN npm install -g --no-audit --no-fund "billion-context@${BILI_VERSION}"
+
 FROM nvidia/cuda:${CUDA_TAG}-runtime-ubuntu24.04
 
 ARG BASALT_VERSION=v0.7.2-ada.6
@@ -7,6 +13,11 @@ ARG BASALT_SHA256=7558d62f887876c299bfff3ea98df0d847759f9c4cbbae38d272c9f3e57059
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl python3.12 python3.12-venv libavcodec60 libavformat60 libavutil58 libswscale7 \
  && rm -rf /var/lib/apt/lists/*
+
+COPY --from=bili /usr/local/bin/node /usr/local/bin/node
+COPY --from=bili /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -sf ../lib/node_modules/billion-context/dist/index.js /usr/local/bin/bili \
+ && node --version && bili --version
 
 WORKDIR /opt/basalt
 RUN set -eux; \

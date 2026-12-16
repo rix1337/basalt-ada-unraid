@@ -47,8 +47,13 @@ jobs:
             fi
           fi
 
-          checksum="$(gh release download "$tag" --repo KurrynDev13/Basalt-Ada --pattern SHA256SUMS.txt --output - |
-            awk -v file="basalt-${tag}-linux-x64.tar.gz" '$2 == file { print $1 }')"
+          checksum="$(gh release download "$tag" --repo KurrynDev13/Basalt-Ada --pattern SHA256SUMS.txt --output - 2>/dev/null |
+            awk -v file="basalt-${tag}-linux-x64.tar.gz" '$2 == file { print $1 }' || true)"
+          if [[ ! "$checksum" =~ ^[a-f0-9]{64}$ ]]; then
+            checksum="$(gh api "repos/KurrynDev13/Basalt-Ada/releases/tags/$tag" \
+              --jq ".assets[] | select(.name == \"basalt-${tag}-linux-x64.tar.gz\") | .digest" |
+              sed 's/^sha256://')"
+          fi
           [[ "$checksum" =~ ^[a-f0-9]{64}$ ]]
           docker build --platform linux/amd64 \
             --build-arg BASALT_VERSION="$tag" --build-arg BASALT_SHA256="$checksum" \

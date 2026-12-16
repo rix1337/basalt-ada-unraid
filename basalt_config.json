@@ -5,7 +5,7 @@
       "alias": "qwen4-35b-a3b-abliterated",
       "model": "/models/Qwen4-35B-A3B-abliterated-Mix-31G-vision.basalt",
       "gpu": "0",
-      "max-context": 524288,
+      "max-context": 131072,
       "max-running": 1,
       "kv": "int8",
       "vision": "dynamic"

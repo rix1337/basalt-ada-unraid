@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Prepare the pinned vision model, then replace this process with Basalt."""
+"""Prepare the pinned vision model, then run Basalt behind billion-context."""
 
 import fcntl
 import hashlib
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -12,6 +15,10 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+import urllib.request
+from urllib.parse import urlsplit
 
 CONFIG = Path("/data/basalt_config.json")
 MODEL_DIR = Path("/models")
@@ -33,6 +40,325 @@ ARTIFACTS = {
 }
 PRESET_CONFIG = Path("/tmp/basalt-preset.json")
 PRESET_ALIASES = {"qwen4-abliterated": "qwen4-35b-a3b-abliterated", "qwen4-stock": "qwen4-35b-a3b-stock"}
+DEFAULT_MAX_CONTEXT = 131072
+GATEWAY_HOST = "0.0.0.0"
+GATEWAY_PORT = 8080
+BASALT_HOST = "127.0.0.1"
+BASALT_PORT = 8081
+BILI_HOST = "127.0.0.1"
+BILI_PORT = 8787
+BILI_ENABLED_ENV = "BASALT_BILLION_CONTEXT"
+BILI_DATA = Path("/data/billion-context")
+BILI_CONFIG = Path("/tmp/basalt-billion-context.json")
+MODEL_PATHS = frozenset((
+    "/v1/chat/completions", "/chat/completions",
+    "/v1/messages", "/messages", "/v1/v1/messages",
+    "/v1/responses", "/responses",
+))
+HOP_BY_HOP = frozenset((
+    "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection",
+    "te", "trailer", "transfer-encoding", "upgrade",
+))
+MAX_REQUEST_BYTES = 256 * 1024 * 1024
+
+
+class RequestTooLarge(Exception):
+    pass
+
+
+def connection_tokens(values):
+    tokens = set()
+    for value in values:
+        tokens.update(part.strip().lower() for part in value.split(",") if part.strip())
+    return tokens
+
+
+def is_loopback(address):
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return (getattr(ip, "ipv4_mapped", None) or ip).is_loopback
+
+
+def read_chunk(stream):
+    read1 = getattr(stream, "read1", None)
+    return read1(65536) if read1 is not None else stream.read(1)
+
+
+def billion_context_enabled(environment=None):
+    environment = os.environ if environment is None else environment
+    value = environment.get(BILI_ENABLED_ENV, "on").strip().lower()
+    if value in ("", "1", "on", "true", "yes", "enabled"):
+        return True
+    if value in ("0", "off", "false", "no", "disabled"):
+        return False
+    raise RuntimeError(f"Invalid {BILI_ENABLED_ENV}={value!r}; use on or off")
+
+
+class GatewayHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "BasaltGateway"
+
+    def log_message(self, format, *args):
+        pass
+
+    def _read_body(self):
+        encoding = (self.headers.get("Transfer-Encoding") or "").lower()
+        if "chunked" in encoding:
+            chunks = []
+            total = 0
+            while True:
+                line = self.rfile.readline(65536)
+                if not line:
+                    raise ValueError("truncated chunked request")
+                size = int(line.split(b";", 1)[0].strip() or b"0", 16)
+                if size == 0:
+                    while True:
+                        trailer = self.rfile.readline(65536)
+                        if trailer in (b"\r\n", b"\n", b""):
+                            break
+                    break
+                total += size
+                if total > MAX_REQUEST_BYTES:
+                    raise RequestTooLarge(f"request body exceeds {MAX_REQUEST_BYTES} bytes")
+                data = self.rfile.read(size)
+                if len(data) != size:
+                    raise ValueError("truncated chunked request body")
+                chunks.append(data)
+                self.rfile.read(2)
+            return b"".join(chunks)
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            return None
+        length = int(raw_length)
+        if length < 0:
+            raise ValueError("invalid Content-Length")
+        if length > MAX_REQUEST_BYTES:
+            raise RequestTooLarge(f"request body exceeds {MAX_REQUEST_BYTES} bytes")
+        data = self.rfile.read(length)
+        if len(data) != length:
+            raise ValueError("truncated request body")
+        return data
+
+    def _json_error(self, status, message):
+        body = json.dumps({"error": {"message": f"Basalt gateway: {message}", "type": "proxy_error"}}).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self._response_started = True
+        self.close_connection = True
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _relay_response(self, response):
+        status = response.status
+        headers = response.getheaders()
+        tokens = connection_tokens([value for key, value in headers if key.lower() == "connection"])
+        length = response.getheader("Content-Length")
+        bodyless = status in (204, 304) or 100 <= status < 200
+        no_body = self.command == "HEAD" or bodyless
+        chunked = not no_body and length is None
+        self.send_response_only(status, response.reason)
+        for key, value in headers:
+            lower = key.lower()
+            if lower in HOP_BY_HOP or lower in tokens or lower == "content-length":
+                continue
+            self.send_header(key, value)
+        if length is not None and not bodyless:
+            self.send_header("Content-Length", length)
+        elif chunked:
+            self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        self._response_started = True
+        if no_body:
+            return
+        if chunked:
+            while True:
+                data = read_chunk(response)
+                if not data:
+                    break
+                self.wfile.write(f"{len(data):X}\r\n".encode("ascii"))
+                self.wfile.write(data)
+                self.wfile.write(b"\r\n")
+                self.wfile.flush()
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+        else:
+            while True:
+                data = read_chunk(response)
+                if not data:
+                    break
+                self.wfile.write(data)
+                self.wfile.flush()
+
+    def _forward(self):
+        url = urlsplit(self.path)
+        path = url.path or "/"
+        target_path = path + (("?" + url.query) if url.query else "")
+        target_port = BILI_PORT if self.command == "POST" and path in MODEL_PATHS else BASALT_PORT
+        encoding = (self.headers.get("Transfer-Encoding") or "").lower()
+        has_body = self.headers.get("Content-Length") is not None or "chunked" in encoding
+        body = self._read_body() if has_body else None
+        tokens = connection_tokens(self.headers.get_all("Connection") or [])
+        outgoing = []
+        for key, value in self.headers.items():
+            lower = key.lower()
+            if lower in HOP_BY_HOP or lower in tokens or lower in ("content-length", "expect"):
+                continue
+            outgoing.append((key, value))
+        if not any(key.lower() == "host" for key, _ in outgoing):
+            outgoing.append(("Host", self.headers.get("Host") or f"{BASALT_HOST}:{target_port}"))
+        client = self.client_address[0]
+        if not is_loopback(client):
+            existing = next((value for key, value in outgoing if key.lower() == "x-forwarded-for"), "")
+            outgoing = [(key, value) for key, value in outgoing if key.lower() != "x-forwarded-for"]
+            outgoing.append(("X-Forwarded-For", f"{existing}, {client}" if existing else client))
+        if body is not None:
+            outgoing.append(("Content-Length", str(len(body))))
+        upstream = http.client.HTTPConnection("127.0.0.1", target_port, timeout=None)
+        try:
+            upstream.putrequest(self.command, target_path, skip_host=True, skip_accept_encoding=True)
+            for key, value in outgoing:
+                upstream.putheader(key, value)
+            upstream.putheader("Connection", "close")
+            upstream.endheaders()
+            if body:
+                upstream.send(body)
+            self._relay_response(upstream.getresponse())
+        finally:
+            upstream.close()
+
+    def _proxy(self):
+        self._response_started = False
+        try:
+            self._forward()
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except RequestTooLarge as error:
+            if not self._response_started:
+                self._json_error(413, str(error))
+            else:
+                self.close_connection = True
+        except Exception as error:
+            if not self._response_started:
+                self._json_error(502, str(error))
+            else:
+                self.close_connection = True
+            print(f"[gateway] {self.command} {self.path}: {error}", file=sys.stderr, flush=True)
+
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = _proxy
+
+
+class GatewayServer(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128
+
+
+def flag_value(words, flag):
+    for index, word in enumerate(words):
+        if word == flag and index + 1 < len(words):
+            return words[index + 1]
+    return None
+
+
+def configured_model_limits(config_path):
+    try:
+        config = json.loads(Path(config_path).read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"Cannot read Basalt config {config_path}: {error}") from error
+    models, limits = {}, []
+    for entry in config.get("models", []):
+        if not isinstance(entry, dict):
+            continue
+        alias = entry.get("alias")
+        value = entry.get("max-context")
+        limit = value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+        if isinstance(alias, str) and alias.strip():
+            models[alias.strip()] = limit
+        if limit is not None:
+            limits.append(limit)
+    return models, limits
+
+
+def write_bili_config(config_path, overrides):
+    models, limits = configured_model_limits(config_path)
+    override = flag_value(overrides, "--max-context")
+    context = int(override) if override else (min(limits) if limits else DEFAULT_MAX_CONTEXT)
+    if override:
+        models = {alias: context for alias in models}
+    BILI_DATA.mkdir(parents=True, exist_ok=True)
+    upstream = f"http://{BASALT_HOST}:{BASALT_PORT}"
+    declared = {}
+    for alias, limit in models.items():
+        model_context = limit or context
+        declared[alias] = {"context": model_context, "output": min(8192, model_context)}
+    config = {
+        "port": BILI_PORT,
+        "host": BILI_HOST,
+        "upstream": upstream,
+        "providers": {upstream: {"models": declared}} if declared else {},
+        "compress": {"modelContextLimit": context},
+        "autoUpdate": False,
+        "advisoryCheck": False,
+        "logFile": str(BILI_DATA / "bili.log"),
+        "sessions": {"dir": str(BILI_DATA / "sessions")},
+    }
+    BILI_CONFIG.write_text(json.dumps(config, indent=2) + "\n")
+    return context
+
+
+def start_bili():
+    binary = shutil.which("bili")
+    if not binary:
+        raise RuntimeError("billion-context is not installed: bili not found in PATH")
+    environment = os.environ.copy()
+    environment.update({
+        "ACP_AUTO_UPDATE": "0",
+        "BILI_CONFIG_FILE": str(BILI_CONFIG),
+        "XDG_CONFIG_HOME": str(BILI_DATA / "config"),
+        "XDG_DATA_HOME": str(BILI_DATA / "data"),
+        "XDG_STATE_HOME": str(BILI_DATA / "state"),
+        "XDG_CACHE_HOME": str(BILI_DATA / "cache"),
+    })
+    print(f"[bili] starting billion-context proxy on {BILI_HOST}:{BILI_PORT}", flush=True)
+    return subprocess.Popen(
+        [binary, "start", "--config", str(BILI_CONFIG), "--port", str(BILI_PORT), "--host", BILI_HOST],
+        env=environment,
+    )
+
+
+def wait_bili_health(process, stop=None, timeout=30.0):
+    deadline = time.monotonic() + timeout
+    url = f"http://{BILI_HOST}:{BILI_PORT}/__bili/health"
+    while time.monotonic() < deadline:
+        if stop is not None and stop.is_set():
+            return False
+        code = process.poll()
+        if code is not None:
+            raise RuntimeError(f"billion-context proxy exited during startup with status {code}")
+        try:
+            with urllib.request.urlopen(url, timeout=1.0) as response:
+                if response.status == 200:
+                    return True
+        except OSError:
+            pass
+        if stop is not None:
+            if stop.wait(0.2):
+                return False
+        else:
+            time.sleep(0.2)
+    raise RuntimeError("billion-context proxy did not become healthy")
+
+
+def start_basalt(config_path, overrides):
+    print(f"[server] starting Basalt on {BASALT_HOST}:{BASALT_PORT}", flush=True)
+    return subprocess.Popen([
+        "basalt", "serve", "--config", str(config_path), "--host", BASALT_HOST, "--port", str(BASALT_PORT),
+        "--api-key-file", "/data/api-key", *overrides, *sys.argv[1:],
+    ])
 
 
 def cli_overrides(environment=None):
@@ -196,7 +522,7 @@ def prepare_config(preset, token):
             "alias": PRESET_ALIASES[preset],
             "model": str(output),
             "gpu": "0",
-            "max-context": 524288,
+            "max-context": DEFAULT_MAX_CONTEXT,
             "max-running": 1,
             "kv": "int8",
             "vision": "dynamic",
@@ -212,14 +538,73 @@ def main():
     token = os.environ.pop("HF_TOKEN", None)
     overrides = cli_overrides()
     config_path = prepare_config(os.environ.get("BASALT_MODEL_PRESET") or "config", token)
-    os.execvp("basalt", [
-        "basalt", "serve", "--config", str(config_path), "--host", "0.0.0.0",
-        "--api-key-file", "/data/api-key", *overrides, *sys.argv[1:],
-    ])
+    if not billion_context_enabled():
+        print(
+            f"[server] billion-context compression is OFF ({BILI_ENABLED_ENV}={os.environ.get(BILI_ENABLED_ENV)!r}); "
+            f"starting Basalt directly on {GATEWAY_HOST}:{GATEWAY_PORT}",
+            flush=True,
+        )
+        os.execvp("basalt", [
+            "basalt", "serve", "--config", str(config_path), "--host", GATEWAY_HOST,
+            "--api-key-file", "/data/api-key", *overrides, *sys.argv[1:],
+        ])
+    context = write_bili_config(config_path, overrides)
+    print(
+        f"[server] billion-context compression is ON by default (set {BILI_ENABLED_ENV}=off to disable); "
+        f"context limit {context}, gateway {GATEWAY_HOST}:{GATEWAY_PORT} -> Basalt {BASALT_HOST}:{BASALT_PORT}",
+        flush=True,
+    )
+
+    stop = threading.Event()
+    previous_handlers = {}
+
+    def request_stop(signum, _frame):
+        stop.set()
+
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        previous_handlers[signum] = signal.signal(signum, request_stop)
+
+    bili = basalt = gateway = None
+    try:
+        bili = start_bili()
+        if not wait_bili_health(bili, stop):
+            return 0
+        basalt = start_basalt(config_path, overrides)
+        gateway = GatewayServer((GATEWAY_HOST, GATEWAY_PORT), GatewayHandler)
+        threading.Thread(target=gateway.serve_forever, name="basalt-gateway", daemon=True).start()
+        print(f"[server] gateway listening on {GATEWAY_HOST}:{GATEWAY_PORT}", flush=True)
+        while not stop.wait(0.25):
+            if bili.poll() is not None:
+                raise RuntimeError(f"billion-context proxy exited with status {bili.returncode}")
+            if basalt.poll() is not None:
+                code = basalt.returncode
+                return code if code >= 0 else 128 - code
+    finally:
+        if gateway is not None:
+            try:
+                gateway.shutdown()
+            except Exception:
+                pass
+            gateway.server_close()
+        for child in (bili, basalt):
+            if child is not None and child.poll() is None:
+                child.terminate()
+        deadline = time.monotonic() + 10
+        for child in (bili, basalt):
+            if child is None:
+                continue
+            try:
+                child.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)
+    return 0
 
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except (OSError, RuntimeError) as error:
         sys.exit(str(error))

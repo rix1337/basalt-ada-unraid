@@ -29,7 +29,12 @@ RUN set -eux; \
     tar -xzf /tmp/source.tar.gz --wildcards --strip-components=1 -C /opt/basalt '*/tools/*'; \
     rm "/tmp/${archive}" /tmp/source.tar.gz; \
     python3.12 -m venv /opt/basalt/.venv; \
-    /opt/basalt/.venv/bin/pip install --no-cache-dir -r /opt/basalt/requirements.txt; \
+    if [ -f /opt/basalt/requirements.txt ]; then \
+      /opt/basalt/.venv/bin/pip install --no-cache-dir -r /opt/basalt/requirements.txt; \
+    else \
+      /opt/basalt/.venv/bin/python -c "import tomllib; d=tomllib.load(open('/opt/basalt/pyproject.toml','rb')); open('/tmp/requirements.txt','w').write('\\n'.join(d['project']['dependencies'])+'\\n')"; \
+      /opt/basalt/.venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt; \
+    fi; \
     chmod +x /opt/basalt/bin/basalt
 
 ENV HOME=/data PYTHONUNBUFFERED=1 PATH=/opt/basalt/bin:$PATH

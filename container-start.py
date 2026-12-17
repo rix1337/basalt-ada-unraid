@@ -43,7 +43,7 @@ ARTIFACTS = {
 }
 PRESET_CONFIG = Path("/tmp/basalt-preset.json")
 PRESET_ALIASES = {"qwen4-abliterated": "qwen4-35b-a3b-abliterated", "qwen4-stock": "qwen4-35b-a3b-stock", "qwen4-convert": "qwen4-35b-a3b-abliterated"}
-DEFAULT_MAX_CONTEXT = 131072
+DEFAULT_MAX_CONTEXT = 524288
 GATEWAY_HOST = "0.0.0.0"
 GATEWAY_PORT = 8080
 BASALT_HOST = "127.0.0.1"

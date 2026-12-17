@@ -24,9 +24,9 @@ Browse the [Basalt-Ada Unraid template source](https://github.com/rix1337/docker
 
 The app icon comes from [Basalt-Ada](https://github.com/KurrynDev13/Basalt-Ada) and is licensed under [MIT](LICENSE.icon).
 
-Run `nvidia-smi -L` to check that Unraid detects your GPU. Select **Docker → Add Container → Template → basalt-ada**. For the files staged above, the API key, and the new template, set only the GPU UUID in `NVIDIA_VISIBLE_DEVICES`, then start the container. Standard users can change the mode. Defaults are 128K context, int8 KV, dynamic vision, and a Docker memory limit of 48 GiB with no swap. The web UI and API use the selected Unraid host port, defaulting to `8080`.
+Run `nvidia-smi -L` to check that Unraid detects your GPU. Select **Docker → Add Container → Template → basalt-ada**. For the files staged above, the API key, and the new template, set only the GPU UUID in `NVIDIA_VISIBLE_DEVICES`, then start the container. Standard users can change the mode. Defaults are 512K context, int8 KV, dynamic vision, and a Docker memory limit of 48 GiB with no swap. The web UI and API use the selected Unraid host port, defaulting to `8080`.
 
-The container places `billion-context` (`bili`) in front of the Basalt model API on port `8080` by default. Requests to `/v1/chat/completions`, `/v1/messages`, and `/v1/responses` are compressed with a 128K context window before reaching Basalt on the internal loopback port `8081`. The Basalt web UI, model list, health check, and other endpoints pass straight through. No OpenCode or T3 plugin is needed. Proxy sessions and logs are kept in `/mnt/user/appdata/basalt/billion-context`. Startup logs whether compression is on or off.
+The container places `billion-context` (`bili`) in front of the Basalt model API on port `8080` by default. Requests to `/v1/chat/completions`, `/v1/messages`, and `/v1/responses` are compressed with a 512K context window before reaching Basalt on the internal loopback port `8081`. The Basalt web UI, model list, health check, and other endpoints pass straight through. No OpenCode or T3 plugin is needed. Proxy sessions and logs are kept in `/mnt/user/appdata/basalt/billion-context`. Startup logs whether compression is on or off.
 
 To turn it off, set `BASALT_BILLION_CONTEXT=off` (`0`, `false`, `no`, and `disabled` also work). Basalt then starts directly on port `8080` without the proxy. The default is `on`.
 
@@ -43,7 +43,7 @@ Select a value under **Basalt model preset**.
 
 With the Mix-31G GGUF and BF16 projector in `/mnt/user/appdata/basalt/models`, `qwen4-convert` needs no `HF_TOKEN`. To download a missing GGUF automatically, set `HF_TOKEN` to a Hugging Face read token with access to the model. Unraid masks the value, but Docker stores it in the container configuration. Remove it from the template after the download. A converted model loads directly on later starts. Downloaded source files remain in place.
 
-Presets use 128K context, one concurrent request, and dynamic vision. **Basalt max context** and **Basalt vision** are dropdowns. Other fields are in the advanced view. Set an override to `config` or leave it empty to keep the value from the JSON config or selected preset.
+Presets use 512K context, one concurrent request, and dynamic vision. **Basalt max context** and **Basalt vision** are dropdowns. Other fields are in the advanced view. Set an override to `config` or leave it empty to keep the value from the JSON config or selected preset.
 
 | Variable | Setting |
 | --- | --- |

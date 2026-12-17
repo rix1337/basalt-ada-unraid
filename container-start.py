@@ -356,12 +356,31 @@ def wait_bili_health(process, stop=None, timeout=30.0):
     raise RuntimeError("billion-context proxy did not become healthy")
 
 
+# Replace the shell with Basalt so signals and exit status still go to the server.
+# Keep the streams separate and drop only this CPU capability notice.
+BASALT_LOG_FILTER = """\
+notice=$1
+shift
+exec "$@" > >(grep --line-buffered -Fvx -- "$notice") \
+          2> >(grep --line-buffered -Fvx -- "$notice" >&2)
+"""
+AVX512_NOTICE = (
+    "[server] warning: this CPU has no AVX-512: the expert kernels run on AVX-2 "
+    "(multi-token for the i-quant gate/up rows)"
+)
+
+
+def basalt_command(config_path, host, overrides):
+    return [
+        "/bin/bash", "-c", BASALT_LOG_FILTER, "basalt-filter", AVX512_NOTICE,
+        "basalt", "serve", "--config", str(config_path), "--host", host,
+        "--api-key-file", "/data/api-key", *overrides, *sys.argv[1:],
+    ]
+
+
 def start_basalt(config_path, overrides):
     print(f"[server] starting Basalt on {BASALT_HOST}:{BASALT_PORT}", flush=True)
-    return subprocess.Popen([
-        "basalt", "serve", "--config", str(config_path), "--host", BASALT_HOST, "--port", str(BASALT_PORT),
-        "--api-key-file", "/data/api-key", *overrides, *sys.argv[1:],
-    ])
+    return subprocess.Popen(basalt_command(config_path, BASALT_HOST, ["--port", str(BASALT_PORT), *overrides]))
 
 
 def cli_overrides(environment=None):
@@ -547,10 +566,8 @@ def main():
             f"starting Basalt directly on {GATEWAY_HOST}:{GATEWAY_PORT}",
             flush=True,
         )
-        os.execvp("basalt", [
-            "basalt", "serve", "--config", str(config_path), "--host", GATEWAY_HOST,
-            "--api-key-file", "/data/api-key", *overrides, *sys.argv[1:],
-        ])
+        command = basalt_command(config_path, GATEWAY_HOST, overrides)
+        os.execv(command[0], command)
     context = write_bili_config(config_path, overrides)
     print(
         f"[server] billion-context compression is ON by default (set {BILI_ENABLED_ENV}=off to disable); "

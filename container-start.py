@@ -31,6 +31,9 @@ LOCK = MODEL_DIR / f".{VISION_NAME}.lock"
 STAGING_PREFIX = f".{VISION_NAME}.staging-"
 ARTIFACTS = {
     "qwen4-abliterated": [
+        ("r3v1/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-Basalt-Ada", "eac52de2374dcb784650b73c3e4d9a9b4f0c7cd7", "Qwen4-35B-A3B-abliterated-UD-Q4_K_XL.basalt", 38071519069, "a2618e9b7121cebe1e8742dc56427429417a8115dc84a0c1c929375e9cf23615"),
+    ],
+    "qwen4-convert": [
         ("orcarouter/Qwen4-35B-A3B-abliterated-GGUF", "5096b5c5e4365edd6c1e93947c01273948280a37", SOURCE_NAME, 30881001728, "a49b395a1b63ffc42a67db87537896c69a0bcd42b2f05a942d4bd1f81d263836"),
         ("BoldingBuilds/Qwen4-35B-A3B-Abliterated-GGUF", "b13be97ab5f75efe51876961f872145c1dedf19b", PROJECTOR_NAME, 902822368, "1beaf1fe78ba5a6adfbcf3dd58e40997562f015bb1c126253d55fd11f4d186ab"),
     ],
@@ -39,7 +42,7 @@ ARTIFACTS = {
     ],
 }
 PRESET_CONFIG = Path("/tmp/basalt-preset.json")
-PRESET_ALIASES = {"qwen4-abliterated": "qwen4-35b-a3b-abliterated", "qwen4-stock": "qwen4-35b-a3b-stock"}
+PRESET_ALIASES = {"qwen4-abliterated": "qwen4-35b-a3b-abliterated", "qwen4-stock": "qwen4-35b-a3b-stock", "qwen4-convert": "qwen4-35b-a3b-abliterated"}
 DEFAULT_MAX_CONTEXT = 131072
 GATEWAY_HOST = "0.0.0.0"
 GATEWAY_PORT = 8080
@@ -418,7 +421,7 @@ def convert_if_needed(token, *, selected=False):
             return
 
         if selected or token:
-            source_artifact, projector_artifact = ARTIFACTS["qwen4-abliterated"]
+            source_artifact, projector_artifact = ARTIFACTS["qwen4-convert"]
             fetch_artifact(*source_artifact, token=token, gated=True)
             fetch_artifact(*projector_artifact)
 
@@ -439,7 +442,7 @@ def convert_if_needed(token, *, selected=False):
 
         signal.signal(signal.SIGTERM, terminate)
         try:
-            command = [PYTHON, CONVERTER, "--gguf", str(source), "--mmproj", str(projector), "--out", str(staged_target)]
+            command = [PYTHON, CONVERTER, "--gguf", str(source), "--mmproj", str(projector), "--compat-bf16", "--out", str(staged_target)]
             child = subprocess.Popen(command)
             status = child.wait()
             if status:
@@ -506,15 +509,15 @@ def prepare_config(preset, token):
     if preset == "config":
         convert_if_needed(token)
         return CONFIG
-    if preset == "qwen4-abliterated":
+    if preset == "qwen4-convert":
         convert_if_needed(token, selected=True)
         output = MODEL_DIR / VISION_NAME
-    elif preset == "qwen4-stock":
+    elif preset in ("qwen4-abliterated", "qwen4-stock"):
         artifact, = ARTIFACTS[preset]
         fetch_artifact(*artifact)
         output = MODEL_DIR / artifact[2]
     else:
-        raise RuntimeError("Invalid BASALT_MODEL_PRESET; use config, qwen4-abliterated, or qwen4-stock")
+        raise RuntimeError("Invalid BASALT_MODEL_PRESET; use config, qwen4-abliterated, qwen4-convert, or qwen4-stock")
 
     config = {
         "version": 2,
@@ -537,7 +540,7 @@ def prepare_config(preset, token):
 def main():
     token = os.environ.pop("HF_TOKEN", None)
     overrides = cli_overrides()
-    config_path = prepare_config(os.environ.get("BASALT_MODEL_PRESET") or "config", token)
+    config_path = prepare_config(os.environ.get("BASALT_MODEL_PRESET") or "qwen4-abliterated", token)
     if not billion_context_enabled():
         print(
             f"[server] billion-context compression is OFF ({BILI_ENABLED_ENV}={os.environ.get(BILI_ENABLED_ENV)!r}); "

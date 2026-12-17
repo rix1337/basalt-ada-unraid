@@ -3,7 +3,7 @@
   "models": [
     {
       "alias": "qwen4-35b-a3b-abliterated",
-      "model": "/models/Qwen4-35B-A3B-abliterated-Mix-31G-vision.basalt",
+      "model": "/models/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL.basalt",
       "gpu": "0",
       "max-context": 131072,
       "max-running": 1,

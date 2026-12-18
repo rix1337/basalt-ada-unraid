@@ -560,6 +560,7 @@ def prepare_config(preset, token):
     if preset == "config":
         migrate_replaced_packs()
         convert_if_needed(token)
+        remove_replaced_packs(configured_models())
         return CONFIG
     if preset == "qwen4-convert":
         convert_if_needed(token, selected=True)
@@ -587,11 +588,24 @@ def prepare_config(preset, token):
         "engine": {"ple-io": PRESET_PLE_IO[preset]},
     }
     PRESET_CONFIG.write_text(json.dumps(config) + "\n")
+    remove_replaced_packs([output])
     return PRESET_CONFIG
 
 
+def remove_replaced_packs(active_models):
+    """Delete the abliterated packs an earlier preset downloaded once no configured model uses them."""
+    names = {Path(str(model)).name for model in active_models if model}
+    for name in REPLACED_PACKS:
+        if name in names:
+            continue
+        path = MODEL_DIR / name
+        if path.is_file():
+            print(f"[server] removing old pack {name} ({path.stat().st_size / (1 << 30):.2f} GiB)", flush=True)
+            path.unlink()
+
+
 def make_room(size, keep=2 * 1024 ** 3):
-    """Delete the pack this preset replaced when the models volume cannot hold the new download beside it."""
+    """Delete a replaced pack that is still configured when the models volume cannot hold the new download."""
     if not MODEL_DIR.is_dir():
         return
     for name in REPLACED_PACKS:
@@ -603,10 +617,17 @@ def make_room(size, keep=2 * 1024 ** 3):
             path.unlink()
 
 
+def log_models():
+    for path in sorted(MODEL_DIR.iterdir()) if MODEL_DIR.is_dir() else ():
+        if path.is_file() and path.suffix in (".basalt", ".gguf"):
+            print(f"[server] models: {path.name} {path.stat().st_size / (1 << 30):.2f} GiB", flush=True)
+
+
 def main():
     token = os.environ.pop("HF_TOKEN", None)
     overrides = cli_overrides()
     config_path = prepare_config(os.environ.get("BASALT_MODEL_PRESET") or "qwen4-abliterated", token)
+    log_models()
     if not billion_context_enabled():
         print(
             f"[server] billion-context compression is OFF ({BILI_ENABLED_ENV}={os.environ.get(BILI_ENABLED_ENV)!r}); "

@@ -31,7 +31,7 @@ LOCK = MODEL_DIR / f".{VISION_NAME}.lock"
 STAGING_PREFIX = f".{VISION_NAME}.staging-"
 ARTIFACTS = {
     "qwen4-abliterated": [
-        ("r3v1/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-Basalt-Ada", "eac52de2374dcb784650b73c3e4d9a9b4f0c7cd7", "Qwen4-35B-A3B-abliterated-UD-Q4_K_XL.basalt", 38071519069, "a2618e9b7121cebe1e8742dc56427429417a8115dc84a0c1c929375e9cf23615"),
+        ("loetmacht/Swift-Qwen4-35B-A3B-Uncensored-Heretic-Basalt-UD-Q5_K_XL-Q8PLE", "15913822e5e8f3eae3b9cfb279d113eff398b53f", "Swift-Qwen4-35B-heretic-UD-Q5_K_XL-Q8PLE.basalt", 51870793063, "2e1fea78b00b2c793705fff945a1fdaff60e1aa6fb358b5f34079febd49c052d"),
     ],
     "qwen4-convert": [
         ("orcarouter/Qwen4-35B-A3B-abliterated-GGUF", "5096b5c5e4365edd6c1e93947c01273948280a37", SOURCE_NAME, 30881001728, "a49b395a1b63ffc42a67db87537896c69a0bcd42b2f05a942d4bd1f81d263836"),
@@ -43,6 +43,10 @@ ARTIFACTS = {
 }
 PRESET_CONFIG = Path("/tmp/basalt-preset.json")
 PRESET_ALIASES = {"qwen4-abliterated": "qwen4-35b-a3b-abliterated", "qwen4-stock": "qwen4-35b-a3b-stock", "qwen4-convert": "qwen4-35b-a3b-abliterated"}
+# The Swift pack's n-gram table is 20 GiB at Q8_0: read its rows from the SSD so the 48 GiB container keeps its headroom.
+PRESET_PLE_IO = {"qwen4-abliterated": "direct", "qwen4-stock": "ram", "qwen4-convert": "ram"}
+# Packs the qwen4-abliterated preset replaced; removed only when the new pack needs their disk space.
+REPLACED_PACKS = ("Qwen4-35B-A3B-abliterated-UD-Q4_K_XL.basalt",)
 DEFAULT_MAX_CONTEXT = 524288
 GATEWAY_HOST = "0.0.0.0"
 GATEWAY_PORT = 8080
@@ -533,6 +537,7 @@ def prepare_config(preset, token):
         output = MODEL_DIR / VISION_NAME
     elif preset in ("qwen4-abliterated", "qwen4-stock"):
         artifact, = ARTIFACTS[preset]
+        make_room(artifact[3])
         fetch_artifact(*artifact)
         output = MODEL_DIR / artifact[2]
     else:
@@ -550,10 +555,23 @@ def prepare_config(preset, token):
             "vision": "dynamic",
         }],
         "server": {"port": 8080},
-        "engine": {"ple-io": "ram"},
+        "engine": {"ple-io": PRESET_PLE_IO[preset]},
     }
     PRESET_CONFIG.write_text(json.dumps(config) + "\n")
     return PRESET_CONFIG
+
+
+def make_room(size, keep=2 * 1024 ** 3):
+    """Delete the pack this preset replaced when the models volume cannot hold the new download beside it."""
+    if not MODEL_DIR.is_dir():
+        return
+    for name in REPLACED_PACKS:
+        if shutil.disk_usage(MODEL_DIR).free >= size + keep:
+            return
+        path = MODEL_DIR / name
+        if path.is_file():
+            print(f"[server] removing replaced pack {name} to make room for the new model", flush=True)
+            path.unlink()
 
 
 def main():

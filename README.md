@@ -4,7 +4,7 @@ The Unraid template uses `ghcr.io/rix1337/basalt-ada-unraid:latest`. The image c
 
 ## Install on Unraid
 
-Install the new template. This block adds the config and API key only when they are missing. The default preset, `qwen4-abliterated`, downloads a verified prebuilt abliterated Ada pack (about 38 GB).
+Install the new template. This block adds the config and API key only when they are missing. The default preset, `qwen4-abliterated`, downloads the prebuilt Swift-Qwen4-35B-A3B Uncensored Heretic Ada pack (about 52 GB, with vision, MTP and DFlash 2 inside).
 
 ```sh
 appdata=/mnt/user/appdata/basalt
@@ -36,14 +36,14 @@ Select a value under **Basalt model preset**.
 
 | Preset | Behavior |
 | --- | --- |
-| `qwen4-abliterated` | Default. Downloads the verified [prebuilt abliterated Ada pack](https://huggingface.co/r3v1/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-Basalt-Ada). |
+| `qwen4-abliterated` | Default. Downloads the verified [Swift-Qwen4-35B-A3B Uncensored Heretic Ada pack](https://huggingface.co/loetmacht/Swift-Qwen4-35B-A3B-Uncensored-Heretic-Basalt-UD-Q5_K_XL-Q8PLE) (UD-Q5_K_XL). It keeps the vision tower, so images and video still work. The pack's 20 GiB Q8_0 n-gram table is read from the SSD (`direct`); set **Basalt PLE I/O** to `ram` to lock it in RAM instead. |
 | `qwen4-convert` | Converts the OrcaRouter Mix-31G GGUF and BF16 projector into a vision-enabled `.basalt` pack. |
 | `config` | Keeps the settings in `/mnt/user/appdata/basalt/basalt_config.json`. |
 | `qwen4-stock` | Downloads the [ready-made Qwen4 UD-Q4_K_XL Ada pack with vision](https://huggingface.co/looch/Qwen4-35B-A3B-UD-Q4_K_XL-Ada-v3). It is about 38 GB and needs no token. |
 
 With the Mix-31G GGUF and BF16 projector in `/mnt/user/appdata/basalt/models`, `qwen4-convert` needs no `HF_TOKEN`. To download a missing GGUF automatically, set `HF_TOKEN` to a Hugging Face read token with access to the model. Unraid masks the value, but Docker stores it in the container configuration. Remove it from the template after the download. A converted model loads directly on later starts. Downloaded source files remain in place.
 
-Presets use 512K context, one concurrent request, and dynamic vision. **Basalt max context** and **Basalt vision** are dropdowns. Other fields are in the advanced view. Set an override to `config` or leave it empty to keep the value from the JSON config or selected preset.
+Presets use 512K context, one concurrent request, and dynamic vision, so images keep working with every preset. **Basalt max context** and **Basalt vision** are dropdowns. Other fields are in the advanced view. Set an override to `config` or leave it empty to keep the value from the JSON config or selected preset.
 
 | Variable | Setting |
 | --- | --- |

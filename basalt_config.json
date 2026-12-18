@@ -2,7 +2,7 @@
   "version": 2,
   "models": [
     {
-      "alias": "qwen4-35b-a3b-abliterated",
+      "alias": "swift-qwen4-35b-a3b-abliterated",
       "model": "/models/Swift-Qwen4-35B-heretic-UD-Q5_K_XL-Q8PLE.basalt",
       "gpu": "0",
       "max-context": 524288,

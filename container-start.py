@@ -42,7 +42,10 @@ ARTIFACTS = {
     ],
 }
 PRESET_CONFIG = Path("/tmp/basalt-preset.json")
-PRESET_ALIASES = {"qwen4-abliterated": "qwen4-35b-a3b-abliterated", "qwen4-stock": "qwen4-35b-a3b-stock", "qwen4-convert": "qwen4-35b-a3b-abliterated"}
+PRESET_ALIASES = {"qwen4-abliterated": "swift-qwen4-35b-a3b-abliterated", "qwen4-stock": "qwen4-35b-a3b-stock",
+                  "qwen4-convert": "qwen4-35b-a3b-abliterated"}
+# Alias the abliterated pack had before it became Swift; a config still naming it is renamed at startup.
+RENAMED_ALIASES = {"qwen4-35b-a3b-abliterated": PRESET_ALIASES["qwen4-abliterated"]}
 # Every preset locks the n-gram table in RAM: reading its rows from the SSD would hammer the disk on every token.
 PRESET_PLE_IO = {"qwen4-abliterated": "ram", "qwen4-stock": "ram", "qwen4-convert": "ram"}
 # Packs the qwen4-abliterated preset replaced; removed only when the new pack needs their disk space.
@@ -528,6 +531,15 @@ def fetch_artifact(repo, revision, filename, size, checksum, *, token=None, gate
         os.replace(part, target)
 
 
+def write_config(config):
+    backup = CONFIG.with_name(CONFIG.name + ".bak")
+    if not backup.exists():
+        shutil.copy2(CONFIG, backup)
+    staged = CONFIG.with_name(CONFIG.name + ".tmp")
+    staged.write_text(json.dumps(config, indent=2) + "\n")
+    os.replace(staged, CONFIG)
+
+
 def migrate_replaced_packs():
     """Point a hand-written basalt_config.json at the pack that replaced the abliterated one it names."""
     try:
@@ -537,23 +549,25 @@ def migrate_replaced_packs():
     artifact, = ARTIFACTS["qwen4-abliterated"]
     replacement = str(MODEL_DIR / artifact[2])
     entries = [entry for entry in config.get("models", []) if isinstance(entry, dict)]
-    if not any(isinstance(entry.get("model"), str) and Path(entry["model"]).name in REPLACED_PACKS
-               for entry in entries):
-        return False
-    make_room(artifact[3])
-    fetch_artifact(*artifact)
+    changed = False
+    if any(isinstance(entry.get("model"), str) and Path(entry["model"]).name in REPLACED_PACKS for entry in entries):
+        make_room(artifact[3])
+        fetch_artifact(*artifact)
+        for entry in entries:
+            model = entry.get("model")
+            if isinstance(model, str) and Path(model).name in REPLACED_PACKS:
+                print(f"[server] {CONFIG.name}: {Path(model).name} was replaced by the Swift-Qwen4 pack", flush=True)
+                entry["model"] = replacement
+                changed = True
     for entry in entries:
-        model = entry.get("model")
-        if isinstance(model, str) and Path(model).name in REPLACED_PACKS:
-            print(f"[server] {CONFIG.name}: {Path(model).name} was replaced by the Swift-Qwen4 pack", flush=True)
-            entry["model"] = replacement
-    backup = CONFIG.with_name(CONFIG.name + ".bak")
-    if not backup.exists():
-        shutil.copy2(CONFIG, backup)
-    staged = CONFIG.with_name(CONFIG.name + ".tmp")
-    staged.write_text(json.dumps(config, indent=2) + "\n")
-    os.replace(staged, CONFIG)
-    return True
+        alias = entry.get("alias")
+        if alias in RENAMED_ALIASES:
+            entry["alias"] = RENAMED_ALIASES[alias]
+            print(f"[server] {CONFIG.name}: model renamed {alias} -> {entry['alias']}", flush=True)
+            changed = True
+    if changed:
+        write_config(config)
+    return changed
 
 
 def prepare_config(preset, token):

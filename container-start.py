@@ -528,8 +528,37 @@ def fetch_artifact(repo, revision, filename, size, checksum, *, token=None, gate
         os.replace(part, target)
 
 
+def migrate_replaced_packs():
+    """Point a hand-written basalt_config.json at the pack that replaced the abliterated one it names."""
+    try:
+        config = json.loads(CONFIG.read_text())
+    except (OSError, json.JSONDecodeError):
+        return False
+    artifact, = ARTIFACTS["qwen4-abliterated"]
+    replacement = str(MODEL_DIR / artifact[2])
+    entries = [entry for entry in config.get("models", []) if isinstance(entry, dict)]
+    if not any(isinstance(entry.get("model"), str) and Path(entry["model"]).name in REPLACED_PACKS
+               for entry in entries):
+        return False
+    make_room(artifact[3])
+    fetch_artifact(*artifact)
+    for entry in entries:
+        model = entry.get("model")
+        if isinstance(model, str) and Path(model).name in REPLACED_PACKS:
+            print(f"[server] {CONFIG.name}: {Path(model).name} was replaced by the Swift-Qwen4 pack", flush=True)
+            entry["model"] = replacement
+    backup = CONFIG.with_name(CONFIG.name + ".bak")
+    if not backup.exists():
+        shutil.copy2(CONFIG, backup)
+    staged = CONFIG.with_name(CONFIG.name + ".tmp")
+    staged.write_text(json.dumps(config, indent=2) + "\n")
+    os.replace(staged, CONFIG)
+    return True
+
+
 def prepare_config(preset, token):
     if preset == "config":
+        migrate_replaced_packs()
         convert_if_needed(token)
         return CONFIG
     if preset == "qwen4-convert":

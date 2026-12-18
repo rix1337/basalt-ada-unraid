@@ -43,8 +43,8 @@ ARTIFACTS = {
 }
 PRESET_CONFIG = Path("/tmp/basalt-preset.json")
 PRESET_ALIASES = {"qwen4-abliterated": "qwen4-35b-a3b-abliterated", "qwen4-stock": "qwen4-35b-a3b-stock", "qwen4-convert": "qwen4-35b-a3b-abliterated"}
-# The Swift pack's n-gram table is 20 GiB at Q8_0: read its rows from the SSD so the 48 GiB container keeps its headroom.
-PRESET_PLE_IO = {"qwen4-abliterated": "direct", "qwen4-stock": "ram", "qwen4-convert": "ram"}
+# Every preset locks the n-gram table in RAM: reading its rows from the SSD would hammer the disk on every token.
+PRESET_PLE_IO = {"qwen4-abliterated": "ram", "qwen4-stock": "ram", "qwen4-convert": "ram"}
 # Packs the qwen4-abliterated preset replaced; removed only when the new pack needs their disk space.
 REPLACED_PACKS = ("Qwen4-35B-A3B-abliterated-UD-Q4_K_XL.basalt",)
 DEFAULT_MAX_CONTEXT = 524288

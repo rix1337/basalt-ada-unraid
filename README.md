@@ -36,7 +36,7 @@ Select a value under **Basalt model preset**.
 
 | Preset | Behavior |
 | --- | --- |
-| `qwen4-abliterated` | Default. Downloads the verified [Swift-Qwen4-35B-A3B Uncensored Heretic Ada pack](https://huggingface.co/loetmacht/Swift-Qwen4-35B-A3B-Uncensored-Heretic-Basalt-UD-Q5_K_XL-Q8PLE) (UD-Q5_K_XL). It keeps the vision tower, so images and video still work. The pack's 20 GiB Q8_0 n-gram table is read from the SSD (`direct`); set **Basalt PLE I/O** to `ram` to lock it in RAM instead. |
+| `qwen4-abliterated` | Default. Downloads the verified [Swift-Qwen4-35B-A3B Uncensored Heretic Ada pack](https://huggingface.co/loetmacht/Swift-Qwen4-35B-A3B-Uncensored-Heretic-Basalt-UD-Q5_K_XL-Q8PLE) (UD-Q5_K_XL). It keeps the vision tower, so images and video still work. The pack's 20 GiB Q8_0 n-gram table is locked in RAM (`ram`), so decode never reads it from the SSD; set **Basalt PLE I/O** to `direct` only if the container runs out of memory. |
 | `qwen4-convert` | Converts the OrcaRouter Mix-31G GGUF and BF16 projector into a vision-enabled `.basalt` pack. |
 | `config` | Keeps the settings in `/mnt/user/appdata/basalt/basalt_config.json`. |
 | `qwen4-stock` | Downloads the [ready-made Qwen4 UD-Q4_K_XL Ada pack with vision](https://huggingface.co/looch/Qwen4-35B-A3B-UD-Q4_K_XL-Ada-v3). It is about 38 GB and needs no token. |

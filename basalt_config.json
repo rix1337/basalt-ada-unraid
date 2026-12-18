@@ -15,6 +15,6 @@
     "port": 8080
   },
   "engine": {
-    "ple-io": "direct"
+    "ple-io": "ram"
   }
 }

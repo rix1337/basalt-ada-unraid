@@ -22,6 +22,7 @@ concurrency:
 
 jobs:
   release:
+    if: github.ref_name == 'main'
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
@@ -64,3 +65,33 @@ jobs:
           docker run --rm --entrypoint /opt/basalt/.venv/bin/python "$image:$tag" /opt/basalt/tools/convert/convert.py --help
           docker push "$image:$tag"
           docker push "$image:latest"
+
+  glimmer:
+    # Pinned engine, so the schedule has nothing to track.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    env:
+      GHCR_TOKEN: ${{ github.token }}
+      ENGINE_REPO: FahadAlAlawi/basalt-RTX40
+      ENGINE_TAG: Basalt-RTX40-v0.3.16
+      ENGINE_ARCHIVE: basalt-rtx40-v0.3.16-linux-x64.tar.gz
+      ENGINE_SHA256: 0f1fe7f1fa37e9664eaf73efacc6cbe995e8a7496af190288b09f6cc0c5f3ac7
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Build, test and publish the Glimmer image
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker build --platform linux/amd64 \
+            --build-arg BASALT_REPO="$ENGINE_REPO" --build-arg BASALT_VERSION="$ENGINE_TAG" \
+            --build-arg BASALT_ARCHIVE="$ENGINE_ARCHIVE" --build-arg BASALT_SHA256="$ENGINE_SHA256" \
+            --build-arg BASALT_DEFAULT_PRESET=glimmer-uncensored \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$ENGINE_TAG" \
+            -t "$image:glimmer" .
+          docker run --rm --entrypoint basalt "$image:glimmer" --help
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image:glimmer"

@@ -37,13 +37,19 @@ ARTIFACTS = {
         ("orcarouter/Qwen4-35B-A3B-abliterated-GGUF", "5096b5c5e4365edd6c1e93947c01273948280a37", SOURCE_NAME, 30881001728, "a49b395a1b63ffc42a67db87537896c69a0bcd42b2f05a942d4bd1f81d263836"),
         ("BoldingBuilds/Qwen4-35B-A3B-Abliterated-GGUF", "b13be97ab5f75efe51876961f872145c1dedf19b", PROJECTOR_NAME, 902822368, "1beaf1fe78ba5a6adfbcf3dd58e40997562f015bb1c126253d55fd11f4d186ab"),
     ],
+    "glimmer-uncensored": [
+        ("FahadAlAlawi/Muse-Glimmer-1.5-30B-Uncensored-IQ3_S-Basalt-RTX40", "133f08b2b0edec7a13ed613a410a8a323b194246", "Muse-Glimmer-1.5-30B-Uncensored-IQ3_S-Vision-Basalt-RTX40.basalt", 16145123414, "a5977bcab173828f79a9c85d28ff7880164e1c8a9785e508ef0f17c69063c076"),
+    ],
     "qwen4-stock": [
         ("looch/Qwen4-35B-A3B-UD-Q4_K_XL-Ada-v3", "bb20ec834d55a477f1a8ed01e967dc051b786cb9", "Qwen4-35B-A3B-UD-Q4_K_XL-v3.basalt", 38071502743, "9853a63c06722dd7d2e62d87670207d07086fcbb4b5f54b91280cd7caffa0733"),
     ],
 }
 PRESET_CONFIG = Path("/tmp/basalt-preset.json")
 PRESET_ALIASES = {"qwen4-abliterated": "swift-qwen4-35b-a3b-abliterated", "qwen4-stock": "qwen4-35b-a3b-stock",
-                  "qwen4-convert": "qwen4-35b-a3b-abliterated"}
+                  "qwen4-convert": "qwen4-35b-a3b-abliterated", "glimmer-uncensored": "muse-glimmer-1.5-30b-uncensored"}
+# The Basalt-RTX40 image runs only this preset: Basalt-Ada cannot load its GGUF layout, and the Qwen presets
+# may delete replaced packs from the shared models directory.
+GLIMMER_PRESET = "glimmer-uncensored"
 # Alias the abliterated pack had before it became Swift; a config still naming it is renamed at startup.
 RENAMED_ALIASES = {"qwen4-35b-a3b-abliterated": PRESET_ALIASES["qwen4-abliterated"]}
 # Every preset locks the n-gram table in RAM: reading its rows from the SSD would hammer the disk on every token.
@@ -89,6 +95,28 @@ def is_loopback(address):
     except ValueError:
         return False
     return (getattr(ip, "ipv4_mapped", None) or ip).is_loopback
+
+
+# Aliases of the running config, set by main().
+SERVED_ALIASES = []
+
+
+def redirect_model(body):
+    """Let a client that still names another preset's model use the one that is running, so that switching
+    containers needs no client change. Any other unknown name keeps Basalt's own 404."""
+    if not body or len(SERVED_ALIASES) != 1:
+        return body
+    try:
+        request = json.loads(body)
+    except ValueError:
+        return body
+    if not isinstance(request, dict) or not isinstance(request.get("model"), str):
+        return body
+    known = {*PRESET_ALIASES.values(), *RENAMED_ALIASES}
+    if request["model"] in SERVED_ALIASES or request["model"] not in known:
+        return body
+    request["model"] = SERVED_ALIASES[0]
+    return json.dumps(request).encode()
 
 
 def read_chunk(stream):
@@ -212,6 +240,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
         encoding = (self.headers.get("Transfer-Encoding") or "").lower()
         has_body = self.headers.get("Content-Length") is not None or "chunked" in encoding
         body = self._read_body() if has_body else None
+        if self.command == "POST":
+            body = redirect_model(body)
         tokens = connection_tokens(self.headers.get_all("Connection") or [])
         outgoing = []
         for key, value in self.headers.items():
@@ -570,7 +600,43 @@ def migrate_replaced_packs():
     return changed
 
 
+def prepare_glimmer():
+    """Configure Muse Glimmer without touching any other pack in the models directory."""
+    artifact, = ARTIFACTS[GLIMMER_PRESET]
+    target = MODEL_DIR / artifact[2]
+    if not target.is_file():
+        MODEL_DIR.mkdir(parents=True, exist_ok=True)
+        part = target.with_name(target.name + ".part")
+        missing = artifact[3] - (part.stat().st_size if part.is_file() else 0)
+        free = shutil.disk_usage(MODEL_DIR).free
+        if free < missing + 2 * 1024 ** 3:
+            raise RuntimeError(f"Not enough space in {MODEL_DIR} for {target.name}: {free / (1 << 30):.1f} GiB free, "
+                               f"{missing / (1 << 30) + 2:.1f} GiB needed; no files were removed")
+        fetch_artifact(*artifact)
+    PRESET_CONFIG.write_text(json.dumps({
+        "version": 2,
+        "models": [{
+            "alias": PRESET_ALIASES[GLIMMER_PRESET],
+            "model": str(target),
+            "gpu": "0",
+            "max-context": DEFAULT_MAX_CONTEXT,
+            "max-running": 1,
+            "kv": "nvfp4",
+            "spec": 8,
+            "vision": "dynamic",
+        }],
+        "server": {"port": 8080},
+    }) + "\n")
+    return PRESET_CONFIG
+
+
 def prepare_config(preset, token):
+    glimmer_image = os.environ.get("BASALT_DEFAULT_PRESET") == GLIMMER_PRESET
+    if glimmer_image != (preset == GLIMMER_PRESET):
+        raise RuntimeError(f"BASALT_MODEL_PRESET={preset} does not match this image; {GLIMMER_PRESET} needs the "
+                           ":glimmer image, every other preset needs :latest")
+    if preset == GLIMMER_PRESET:
+        return prepare_glimmer()
     if preset == "config":
         migrate_replaced_packs()
         convert_if_needed(token)
@@ -640,7 +706,7 @@ def log_models():
 def main():
     token = os.environ.pop("HF_TOKEN", None)
     overrides = cli_overrides()
-    config_path = prepare_config(os.environ.get("BASALT_MODEL_PRESET") or "qwen4-abliterated", token)
+    config_path = prepare_config(os.environ.get("BASALT_MODEL_PRESET") or os.environ.get("BASALT_DEFAULT_PRESET") or "qwen4-abliterated", token)
     log_models()
     if not billion_context_enabled():
         print(
@@ -651,6 +717,7 @@ def main():
         command = basalt_command(config_path, GATEWAY_HOST, overrides)
         os.execv(command[0], command)
     context = write_bili_config(config_path, overrides)
+    SERVED_ALIASES[:] = configured_model_limits(config_path)[0]
     print(
         f"[server] billion-context compression is ON by default (set {BILI_ENABLED_ENV}=off to disable); "
         f"context limit {context}, gateway {GATEWAY_HOST}:{GATEWAY_PORT} -> Basalt {BASALT_HOST}:{BASALT_PORT}",

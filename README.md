@@ -61,6 +61,12 @@ Interrupted downloads resume on the next start. On failure, startup stops with a
 
 For automatic image updates, enable **Auto Update Applications** for `basalt-ada`. GitHub Actions checks every six hours for a new Ada fork release. Reload the current template to see new Unraid fields.
 
+## Run Muse Glimmer 1.5 instead of Qwen4
+
+`ghcr.io/rix1337/basalt-ada-unraid:glimmer` runs [Muse Glimmer 1.5 30B Uncensored IQ3_S with vision](https://huggingface.co/FahadAlAlawi/Muse-Glimmer-1.5-30B-Uncensored-IQ3_S-Basalt-RTX40) on [Basalt-RTX40](https://github.com/FahadAlAlawi/basalt-RTX40) v0.3.16, because Basalt-Ada cannot load this pack. It uses 512K context, NVFP4 KV and the DFlash 2 drafter, and downloads about 16 GB on the first start. It never removes other models.
+
+Create a second container, `basalt-glimmer`, from the `basalt-ada` template with the same host port and paths. Set **Repository** to the `:glimmer` tag and **Basalt model preset** to `glimmer-uncensored`. The GPU holds one of the two at a time, so to switch, stop one container and start the other. The shared port prevents both from running together. The API key stays the same, and requests that still name the other preset's model go to the one that is running.
+
 ## Use prepared Basalt models
 
 Engine-compatible `.basalt` packs load without conversion. Place the pack in `/mnt/user/appdata/basalt/models`, then set `models[0].model` in `/mnt/user/appdata/basalt/basalt_config.json` to `/models/FILENAME.basalt`. Use the context limit, KV format, and vision setting documented for that model. Keep `api-key` in place and restart the container. Packs depend on the engine and format. See the [Basalt-Ada model overview and pack links](https://github.com/KurrynDev13/Basalt-Ada#models). Automatic conversion supports only the bundled Mix-31G GGUF with its specified projector.

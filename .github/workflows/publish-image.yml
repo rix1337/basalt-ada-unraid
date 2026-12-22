@@ -94,4 +94,9 @@ jobs:
             -t "$image:glimmer" .
           docker run --rm --entrypoint basalt "$image:glimmer" --help
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$image:glimmer"
+          # GHCR sometimes answers "unknown blob" mid-push; a retry reuses the layers already uploaded.
+          for attempt in 1 2 3 4; do
+            docker push "$image:glimmer" && exit 0
+            sleep $((attempt * 10))
+          done
+          exit 1
